@@ -16,11 +16,12 @@ BATCH = 16
 
 
 class Indexer:
-    def __init__(self, settings: Settings, sm: sessionmaker, embedder, store):
+    def __init__(self, settings: Settings, sm: sessionmaker, embedder, store, cache=None):
         self.settings = settings
         self.sm = sm
         self.embedder = embedder
         self.store = store
+        self.cache = cache
         self.queue: asyncio.Queue[int] = asyncio.Queue()
         self._task: asyncio.Task | None = None
 
@@ -114,3 +115,9 @@ class Indexer:
                 doc.chars = chars
             doc.indexed_at = utcnow() if status == "ready" else None
             db.commit()
+        if status == "ready" and self.cache is not None:
+            try:
+                cleared = self.cache.clear()
+                log.info("Семантический кэш очищен после индексации документа %s (удалено записей: %d)", doc_id, cleared)
+            except Exception:  # noqa: BLE001
+                log.exception("Не удалось очистить семантический кэш после индексации документа %s", doc_id)

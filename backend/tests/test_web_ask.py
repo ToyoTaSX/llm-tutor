@@ -61,7 +61,7 @@ def test_answer_events_order_and_query_privacy(fakes):
         return [k async for k, _ in eng.answer_events("  Что такое токен?  ", [1], mode)]
 
     kinds = asyncio.run(run("web"))
-    assert kinds[:3] == ["web_status", "sources", "web_sources"] and kinds[-1] == "timings"
+    assert kinds[:4] == ["web_status", "meta", "sources", "web_sources"] and kinds[-1] == "timings"
     assert web.queries == ["  Что такое токен?  "]  # уходит только текст вопроса
     kinds = asyncio.run(run("course"))
     assert "web_status" not in kinds and "web_sources" not in kinds and len(web.queries) == 1
@@ -74,9 +74,9 @@ def test_web_ok(client, fakes, fake_web):
     fakes[2].answer = "Токен — единица текста [L1], см. также [W1]."
     events = _ask(client)
     kinds = [e for e, _ in events]
-    assert kinds[:3] == ["web_status", "sources", "web_sources"] and kinds[-1] == "done"
+    assert kinds[:4] == ["web_status", "meta", "sources", "web_sources"] and kinds[-1] == "done"
     assert events[0][1] == {"state": "searching"}
-    ws = events[2][1]
+    ws = events[3][1]
     assert ws["status"] == "ok" and [r["label"] for r in ws["results"]] == ["W1", "W2"]
     assert ws["results"][0]["domain"] == "ru.wikipedia.org"
     done = events[-1][1]

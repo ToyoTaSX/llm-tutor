@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { Search, X, AlertCircle, Globe } from "lucide-react";
-import { api, fmtDate, LogItem, Page, QaFull, Summary, tzOffset } from "../api";
+import { Search, X, AlertCircle, Globe, Zap, Trash2 } from "lucide-react";
+import { api, CacheStats, fmtDate, LogItem, Page, QaFull, Summary, tzOffset } from "../api";
 import StarRating from "../components/StarRating";
 import QaView from "../components/QaView";
 import SourcesPanel, { citedLabels, lectureLabel, safeHref, WebState } from "../components/SourcesPanel";
@@ -17,6 +17,7 @@ const FILTERS = [
   { id: "low", label: "Оценка ≤ 2" },
   { id: "unrated", label: "Без оценки" },
   { id: "no_answer", label: "Тема не разбиралась" },
+  { id: "cached", label: "Из кэша" },
 ];
 const MODE_FILTERS = [
   { id: "", label: "Все режимы" },
@@ -56,7 +57,7 @@ function QaModal({ id, onClose }: { id: number; onClose(): void }) {
   const [pulse, setPulse] = useState(0);
   const d = q.data;
   const labels = new Set([...(d?.sources ?? []).map(lectureLabel), ...(d?.web_sources ?? []).map((w) => w.label)]);
-  const sec = (ms: number | null) => (ms == null ? "—" : `${(ms / 1000).toFixed(1)} с`);
+  const sec = (ms: number | null) => (ms == null ? "—" : `${(ms / 1000).toFixed(2)} с`);
   useEffect(() => {
     const h = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", h);
@@ -77,6 +78,10 @@ function QaModal({ id, onClose }: { id: number; onClose(): void }) {
             {d && (
               <QaView
                 question={d.question}
+                rewrittenQuery={d.rewritten_query}
+                tRewriteMs={d.t_rewrite_ms}
+                cacheHit={d.cache_hit}
+                cacheScore={d.cache_score}
                 answer={d.answer}
                 createdAt={d.created_at}
                 login={d.login}
@@ -90,59 +95,87 @@ function QaModal({ id, onClose }: { id: number; onClose(): void }) {
                   setActive(n);
                   setPulse((p) => p + 1);
                 }}
-                timing={{ t_search_ms: d.t_search_ms, t_llm_ms: d.t_llm_ms, t_mcp_ms: d.t_mcp_ms, t_total_ms: d.t_total_ms }}
+                timing={{
+                  t_rewrite_ms: d.t_rewrite_ms,
+                  t_search_ms: d.t_search_ms,
+                  t_llm_ms: d.t_llm_ms,
+                  t_mcp_ms: d.t_mcp_ms,
+                  t_total_ms: d.t_total_ms,
+                }}
               />
             )}
             {d && (
-              <div className="mt-6 rounded-lg border border-line bg-panel2 p-4 text-xs">
-                <div className="label mb-2 flex items-center gap-1.5">
-                  {d.mode === "web" && <Globe size={12} />} Режим и время
+              <div className="mt-6 grid gap-4 md:grid-cols-2">
+                <div className="rounded-lg border border-line bg-panel2 p-4 text-xs">
+                  <div className="label mb-2 flex items-center gap-1.5">
+                    {d.mode === "web" && <Globe size={12} />} Режим и время
+                  </div>
+                  <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1">
+                    <dt className="text-dim">Режим</dt>
+                    <dd>{d.mode === "web" ? "Курс + интернет" : "Только курс"}</dd>
+                    {d.mode === "web" && (
+                      <>
+                        <dt className="text-dim">Поисковый запрос</dt>
+                        <dd className="break-words">{d.web_query ?? "—"}</dd>
+                        <dt className="text-dim">Статус MCP</dt>
+                        <dd className={d.mcp_status === "ok" ? "" : "text-warn"}>
+                          {d.mcp_status ? MCP_STATUS_TEXT[d.mcp_status] ?? d.mcp_status : "—"}
+                          {d.mcp_error && <span className="ml-2 text-dim">({d.mcp_error})</span>}
+                        </dd>
+                        <dt className="text-dim">Длительность MCP</dt>
+                        <dd className="font-mono">{sec(d.t_mcp_ms)}</dd>
+                      </>
+                    )}
+                    <dt className="text-dim">Полное время ответа</dt>
+                    <dd className="font-mono">{sec(d.t_total_ms)}</dd>
+                    {d.mode === "web" && (
+                      <>
+                        <dt className="text-dim">Полученные URL</dt>
+                        <dd>
+                          {d.web_sources.length === 0 && "—"}
+                          <ul className="space-y-0.5">
+                            {d.web_sources.map((w) => {
+                              const href = safeHref(w.url);
+                              return (
+                                <li key={w.label} className="break-all">
+                                  <span className="mr-1 font-mono text-dim">[{w.label}]</span>
+                                  {href ? (
+                                    <a href={href} target="_blank" rel="noopener noreferrer nofollow" className="text-accent-fg hover:underline">
+                                      {w.url}
+                                    </a>
+                                  ) : (
+                                    w.url
+                                  )}
+                                  {w.synthetic && <span className="ml-1 text-warn">(синтетический)</span>}
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </dd>
+                      </>
+                    )}
+                  </dl>
                 </div>
-                <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1">
-                  <dt className="text-dim">Режим</dt>
-                  <dd>{d.mode === "web" ? "Курс + интернет" : "Только курс"}</dd>
-                  {d.mode === "web" && (
-                    <>
-                      <dt className="text-dim">Поисковый запрос</dt>
-                      <dd className="break-words">{d.web_query ?? "—"}</dd>
-                      <dt className="text-dim">Статус MCP</dt>
-                      <dd className={d.mcp_status === "ok" ? "" : "text-warn"}>
-                        {d.mcp_status ? MCP_STATUS_TEXT[d.mcp_status] ?? d.mcp_status : "—"}
-                        {d.mcp_error && <span className="ml-2 text-dim">({d.mcp_error})</span>}
-                      </dd>
-                      <dt className="text-dim">Длительность MCP</dt>
-                      <dd className="font-mono">{sec(d.t_mcp_ms)}</dd>
-                    </>
-                  )}
-                  <dt className="text-dim">Полное время ответа</dt>
-                  <dd className="font-mono">{sec(d.t_total_ms)}</dd>
-                  {d.mode === "web" && (
-                    <>
-                      <dt className="text-dim">Полученные URL</dt>
-                      <dd>
-                        {d.web_sources.length === 0 && "—"}
-                        <ul className="space-y-0.5">
-                          {d.web_sources.map((w) => {
-                            const href = safeHref(w.url);
-                            return (
-                              <li key={w.label} className="break-all">
-                                <span className="mr-1 font-mono text-dim">[{w.label}]</span>
-                                {href ? (
-                                  <a href={href} target="_blank" rel="noopener noreferrer nofollow" className="text-accent-fg hover:underline">
-                                    {w.url}
-                                  </a>
-                                ) : (
-                                  w.url
-                                )}
-                                {w.synthetic && <span className="ml-1 text-warn">(синтетический)</span>}
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      </dd>
-                    </>
-                  )}
-                </dl>
+
+                <div className="rounded-lg border border-line bg-panel2 p-4 text-xs">
+                  <div className="label mb-2 flex items-center gap-1.5">
+                    <Zap size={12} /> Память и кэш
+                  </div>
+                  <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1">
+                    <dt className="text-dim">Диалог</dt>
+                    <dd className="font-mono">{d.dialog_id != null ? `#${d.dialog_id}` : "—"}</dd>
+                    <dt className="text-dim">Переформулирование</dt>
+                    <dd className="break-words">{d.rewritten_query ?? "не требовалось"}</dd>
+                    <dt className="text-dim">Время rewrite</dt>
+                    <dd className="font-mono">{d.t_rewrite_ms != null ? `${d.t_rewrite_ms} мс` : "—"}</dd>
+                    <dt className="text-dim">Семантический кэш</dt>
+                    <dd className={d.cache_hit ? "text-emerald-400" : ""}>
+                      {d.cache_hit
+                        ? `Попадание (${d.cache_score != null ? `${Math.round(d.cache_score * 100)}%` : "—"})`
+                        : "Промах"}
+                    </dd>
+                  </dl>
+                </div>
               </div>
             )}
           </div>
@@ -166,6 +199,7 @@ function QaModal({ id, onClose }: { id: number; onClose(): void }) {
 }
 
 export default function Stats() {
+  const qc = useQueryClient();
   const [period, setPeriod] = useState("7d");
   const [filter, setFilter] = useState("");
   const [mode, setMode] = useState("");
@@ -173,6 +207,8 @@ export default function Stats() {
   const [q, setQ] = useState("");
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState<number | null>(null);
+  const [clearingCache, setClearingCache] = useState(false);
+  const [cacheNotice, setCacheNotice] = useState<string | null>(null);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -187,6 +223,10 @@ export default function Stats() {
     queryFn: () => api<Summary>(`/api/stats/summary?period=${period}&tz_offset=${tzOffset()}`),
     placeholderData: keepPreviousData,
   });
+  const cacheStats = useQuery({
+    queryKey: ["cacheStats"],
+    queryFn: () => api<CacheStats>("/api/cache/stats"),
+  });
   const log = useQuery({
     queryKey: ["logList", filter, mode, q, page],
     queryFn: () =>
@@ -194,7 +234,21 @@ export default function Stats() {
     placeholderData: keepPreviousData,
   });
 
+  const clearCache = async () => {
+    setClearingCache(true);
+    setCacheNotice(null);
+    try {
+      const res = await api<{ ok: boolean; cleared: number }>("/api/cache", { method: "DELETE" });
+      setCacheNotice(`Кэш очищен (удалено записей: ${res.cleared})`);
+      qc.invalidateQueries({ queryKey: ["cacheStats"] });
+      qc.invalidateQueries({ queryKey: ["summary"] });
+    } finally {
+      setClearingCache(false);
+    }
+  };
+
   const s = summary.data;
+  const cs = cacheStats.data;
   const hist = useMemo(() => (s ? [1, 2, 3, 4, 5].map((i) => ({ stars: `${i}★`, count: s.histogram[String(i)] ?? 0 })) : []), [s]);
   const daily = useMemo(
     () => (s ? s.daily.map((d) => ({ ...d, label: new Date(d.date + "T00:00").toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit" }) })) : []),
@@ -235,6 +289,51 @@ export default function Stats() {
           <Card label="Оценено ответов" value={s ? pct(s.rated_share) : "…"} />
           <Card label="«Тема не разбиралась»" value={s ? pct(s.no_answer_share) : "…"} />
           <Card label="Среднее время ответа" value={s ? (s.avg_time_ms === null ? NO_DATA : `${(s.avg_time_ms / 1000).toFixed(1)} с`) : "…"} />
+        </div>
+
+        <div className="card flex flex-wrap items-center gap-4 p-4">
+          <div className="flex items-center gap-2">
+            <div className="grid h-8 w-8 place-items-center rounded-md bg-emerald-500/15 text-emerald-400">
+              <Zap size={16} />
+            </div>
+            <div>
+              <div className="text-sm font-medium">Семантический кэш</div>
+              <div className="text-xs text-dim">
+                {cs
+                  ? `${cs.enabled ? "включён" : "отключён"} · порог ${cs.threshold} · TTL ${Math.round(cs.ttl_s / 3600)} ч`
+                  : "Загрузка…"}
+              </div>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-6 text-xs">
+            <div>
+              <div className="text-dim">Записей в кэше</div>
+              <div className="font-mono text-base font-semibold">{cs ? cs.entries : "…"}</div>
+            </div>
+            <div>
+              <div className="text-dim">Попаданий за период</div>
+              <div className="font-mono text-base font-semibold">
+                {s ? `${pct(s.cache_hit_rate)} (${s.cache_hits})` : "…"}
+              </div>
+            </div>
+            <div>
+              <div className="text-dim">Всего попаданий</div>
+              <div className="font-mono text-base font-semibold">
+                {cs ? `${pct(cs.hit_rate)} (${cs.hits_total}/${cs.course_total})` : "…"}
+              </div>
+            </div>
+          </div>
+          <div className="flex-1" />
+          <div className="flex items-center gap-3">
+            {cacheNotice && <span className="text-xs text-emerald-400">{cacheNotice}</span>}
+            <button
+              onClick={clearCache}
+              disabled={clearingCache || !cs}
+              className="btn border border-line bg-panel2 text-xs text-fg hover:bg-hover disabled:opacity-50"
+            >
+              <Trash2 size={13} /> {clearingCache ? "Очистка…" : "Очистить кэш"}
+            </button>
+          </div>
         </div>
 
         <div className="grid gap-3 lg:grid-cols-3">
@@ -336,11 +435,18 @@ export default function Stats() {
                   <td className="truncate px-4 py-2.5 text-xs">{r.login}</td>
                   <td className="px-4 py-2.5">
                     <div className="line-clamp-2">{r.question}</div>
-                    {r.mode === "web" && (
-                      <span className={`mt-1 inline-flex items-center gap-1 rounded px-1.5 text-[11px] ${r.mcp_status === "ok" ? "bg-hover text-muted" : "bg-warn/10 text-warn"}`}>
-                        <Globe size={10} /> курс + интернет{r.mcp_status && r.mcp_status !== "ok" ? ` · ${MCP_STATUS_TEXT[r.mcp_status]}` : ""}
-                      </span>
-                    )}
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {r.mode === "web" && (
+                        <span className={`inline-flex items-center gap-1 rounded px-1.5 text-[11px] ${r.mcp_status === "ok" ? "bg-hover text-muted" : "bg-warn/10 text-warn"}`}>
+                          <Globe size={10} /> курс + интернет{r.mcp_status && r.mcp_status !== "ok" ? ` · ${MCP_STATUS_TEXT[r.mcp_status]}` : ""}
+                        </span>
+                      )}
+                      {r.cache_hit && (
+                        <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 text-[11px] text-emerald-400">
+                          <Zap size={10} /> из кэша{r.cache_score != null ? ` ${Math.round(r.cache_score * 100)}%` : ""}
+                        </span>
+                      )}
+                    </div>
                   </td>
                   <td className="px-4 py-2.5 text-xs text-muted">
                     {r.status === "error" ? (

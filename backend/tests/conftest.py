@@ -2,6 +2,7 @@
 import asyncio
 import hashlib
 import json
+import math
 import re
 import threading
 import time
@@ -81,17 +82,113 @@ class FakeLLM:
         self.answer = "Токен — это кусочек текста [L1]."
         self.fail_after: int | None = None
         self.messages = None
+        self.stream_calls = 0
+        self.complete_calls = 0
+        self.complete_messages: list[list[dict]] = []
+        self.rewrite_response: str | None = None
+        self.rewrite_fail: bool = False
 
     async def health(self):
         return "ready"
 
+    async def complete(self, messages, temperature=0.0, max_tokens=100):
+        self.complete_calls += 1
+        self.complete_messages.append(messages)
+        if self.rewrite_fail:
+            raise RuntimeError("Rewrite failed (test)")
+        if self.rewrite_response is not None:
+            return self.rewrite_response
+        # По умолчанию склеиваем последний вопрос из user-сообщения
+        user_msg = messages[-1]["content"] if messages else ""
+        return f"Переформулировано: {user_msg.splitlines()[-1]}"
+
     async def stream(self, messages):
+        self.stream_calls += 1
         self.messages = messages
         for i, tok in enumerate(re.findall(r"\S+\s*", self.answer)):
             if self.fail_after is not None and i >= self.fail_after:
                 raise RuntimeError("Connection error (test)")
             yield "token", tok
         yield "usage", {"prompt_tokens": 100, "completion_tokens": 10}
+
+
+def _numeric_vec(v: list) -> list[float]:
+    return [float(x) for x in v if isinstance(x, (int, float))]
+
+
+def _cosine(a: list[float], b: list[float]) -> float:
+    if not a or len(a) != len(b):
+        return 0.0
+    dot = sum(x * y for x, y in zip(a, b))
+    na = math.sqrt(sum(x * x for x in a))
+    nb = math.sqrt(sum(y * y for y in b))
+    if na == 0.0 or nb == 0.0:
+        return 0.0
+    return dot / (na * nb)
+
+
+class FakeSemanticCache:
+    """In-memory семантический кэш с честным косинусным сходством и TTL."""
+
+    def __init__(self):
+        self.entries: list[dict] = []
+        self.clears = 0
+
+    def ensure_collection(self) -> None:
+        pass
+
+    def lookup(self, dense: list[float], threshold: float, now: float | None = None) -> dict | None:
+        ts = time.time() if now is None else now
+        qvec = _numeric_vec(dense)
+        best = None
+        best_score = -1.0
+        for e in self.entries:
+            if e["expires_at"] <= ts:
+                continue
+            sc = _cosine(qvec, e["vec"])
+            if sc >= threshold and sc > best_score:
+                best_score = sc
+                best = e
+        if best is None:
+            return None
+        return {
+            "question": best["question"],
+            "answer": best["answer"],
+            "sources": best["sources"],
+            "score": float(best_score),
+            "created_at": best["created_at"],
+            "expires_at": best["expires_at"],
+        }
+
+    def put(
+        self,
+        question: str,
+        dense: list[float],
+        answer: str,
+        sources: list[dict],
+        ttl_s: int,
+        now: float | None = None,
+    ) -> None:
+        created_at = time.time() if now is None else now
+        self.entries.append(
+            {
+                "question": question,
+                "vec": _numeric_vec(dense),
+                "answer": answer,
+                "sources": list(sources),
+                "created_at": created_at,
+                "expires_at": created_at + ttl_s,
+            }
+        )
+
+    def count(self) -> int:
+        return len(self.entries)
+
+    def clear(self) -> int:
+        n = len(self.entries)
+        self.entries.clear()
+        self.clears += 1
+        return n
 
 
 class FakeWebSearcher:
@@ -134,7 +231,12 @@ def fake_web():
 
 
 @pytest.fixture
-def make_client(tmp_path, fakes, fake_web):
+def fake_cache():
+    return FakeSemanticCache()
+
+
+@pytest.fixture
+def make_client(tmp_path, fakes, fake_web, fake_cache):
     """make_client(**settings) -> TestClient; повторный вызов с тем же tmp_path имитирует рестарт."""
     opened = []
 
@@ -144,7 +246,14 @@ def make_client(tmp_path, fakes, fake_web):
         params = dict(jwt_secret="test-secret", data_dir=tmp_path / "data", lecturer_logins="lect", seed_file=None)
         params.update(overrides)
         settings = Settings(**params)
-        comps = Components(embedder=emb, store=store, llm=llm, web=fake_web, load_embedder_in_background=False)
+        comps = Components(
+            embedder=emb,
+            store=store,
+            llm=llm,
+            web=fake_web,
+            cache=fake_cache,
+            load_embedder_in_background=False,
+        )
         with TestClient(create_app(settings, comps)) as c:
             opened.append(c)
             yield c

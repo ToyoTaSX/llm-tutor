@@ -1,6 +1,6 @@
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { AlertCircle, User, Sparkles, Clock, Globe, WifiOff } from "lucide-react";
+import { AlertCircle, User, Sparkles, Clock, Globe, WifiOff, Search, Zap } from "lucide-react";
 import StarRating from "./StarRating";
 import { fmtDate, McpStatus, Mode } from "../api";
 import { CITE_RE, splitLabels } from "./SourcesPanel";
@@ -16,6 +16,10 @@ function linkCitations(text: string, labels: Set<string>): string {
 
 export interface QaViewProps {
   question: string;
+  rewrittenQuery?: string | null;
+  tRewriteMs?: number | null;
+  cacheHit?: boolean;
+  cacheScore?: number | null;
   answer: string;
   createdAt?: string | null;
   login?: string;
@@ -30,11 +34,21 @@ export interface QaViewProps {
   onRate?: (stars: number) => void;
   ratingBusy?: boolean;
   onCite(label: string): void;
-  timing?: { t_search_ms: number | null; t_llm_ms: number | null; t_mcp_ms?: number | null; t_total_ms?: number | null } | null;
+  timing?: {
+    t_rewrite_ms?: number | null;
+    t_search_ms: number | null;
+    t_llm_ms: number | null;
+    t_mcp_ms?: number | null;
+    t_total_ms?: number | null;
+  } | null;
 }
 
 export default function QaView(p: QaViewProps) {
   const done = !p.streaming && !p.waiting;
+  const showRewritten = !!p.rewrittenQuery && p.rewrittenQuery.trim() !== p.question.trim();
+  const cachePct = p.cacheScore != null ? `${Math.round(p.cacheScore * 100)}%` : null;
+  const tRewrite = p.tRewriteMs ?? p.timing?.t_rewrite_ms ?? null;
+
   return (
     <div className="space-y-5">
       <div className="flex gap-3">
@@ -46,6 +60,14 @@ export default function QaView(p: QaViewProps) {
             {p.login ?? "Вы"} {p.createdAt && <span className="normal-case tracking-normal">· {fmtDate(p.createdAt)}</span>}
           </div>
           <div className="whitespace-pre-wrap text-[15px] leading-relaxed">{p.question}</div>
+          {showRewritten && (
+            <div className="mt-1.5 flex items-start gap-1.5 rounded-md border border-line/70 bg-panel px-2.5 py-1 text-xs text-muted">
+              <Search size={12} className="mt-0.5 shrink-0 text-dim" />
+              <span>
+                <span className="text-dim">Поисковый запрос:</span> {p.rewrittenQuery}
+              </span>
+            </div>
+          )}
         </div>
       </div>
 
@@ -54,11 +76,16 @@ export default function QaView(p: QaViewProps) {
           <Sparkles size={15} />
         </div>
         <div className="min-w-0 flex-1">
-          <div className="label mb-1 flex items-center gap-2">
+          <div className="label mb-1 flex flex-wrap items-center gap-2">
             Ассистент
             {p.mode === "web" && (
               <span className="flex items-center gap-1 rounded bg-hover px-1.5 normal-case tracking-normal text-muted">
                 <Globe size={11} /> курс + интернет
+              </span>
+            )}
+            {p.cacheHit && (
+              <span className="flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 normal-case tracking-normal text-emerald-400">
+                <Zap size={11} /> Из кэша{cachePct ? ` (${cachePct})` : ""}
               </span>
             )}
           </div>
@@ -84,7 +111,10 @@ export default function QaView(p: QaViewProps) {
                       return (
                         <button
                           type="button"
-                          onClick={() => p.onCite(m[1])}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            p.onCite(m[1]);
+                          }}
                           className="mx-0.5 rounded bg-accent-soft px-1 font-mono text-xs text-accent-fg hover:bg-accent hover:text-white"
                         >
                           {m[1]}
@@ -111,7 +141,7 @@ export default function QaView(p: QaViewProps) {
           {done && !p.error && p.answer && (
             <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line pt-3">
               {p.onRate ? (
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
                   <span className="text-xs text-muted">{p.rating ? "Ваша оценка:" : "Оцените ответ:"}</span>
                   <StarRating value={p.rating} onRate={p.onRate} busy={p.ratingBusy} />
                 </div>
@@ -125,10 +155,15 @@ export default function QaView(p: QaViewProps) {
               {p.timing && p.timing.t_llm_ms != null && (
                 <span className="ml-auto flex items-center gap-1 font-mono text-[11px] text-dim">
                   <Clock size={12} />
+                  {tRewrite != null && <>контекст {tRewrite} мс · </>}
                   поиск {p.timing.t_search_ms} мс
-                  {p.timing.t_mcp_ms != null && <> · веб {(p.timing.t_mcp_ms / 1000).toFixed(1)} с</>} · ответ{" "}
-                  {(p.timing.t_llm_ms / 1000).toFixed(1)} с
-                  {p.timing.t_total_ms != null && <> · всего {(p.timing.t_total_ms / 1000).toFixed(1)} с</>}
+                  {p.timing.t_mcp_ms != null && <> · веб {(p.timing.t_mcp_ms / 1000).toFixed(1)} с</>}
+                  {p.cacheHit ? (
+                    <> · из кэша</>
+                  ) : (
+                    <> · ответ {(p.timing.t_llm_ms / 1000).toFixed(1)} с</>
+                  )}
+                  {p.timing.t_total_ms != null && <> · всего {(p.timing.t_total_ms / 1000).toFixed(2)} с</>}
                 </span>
               )}
             </div>

@@ -1,7 +1,7 @@
 """Таблицы базы данных (design D5)."""
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import JSON, Boolean, CheckConstraint, DateTime, Float, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
@@ -43,6 +43,22 @@ class Document(Base):
     uploader: Mapped[User | None] = relationship()
 
 
+class Dialog(Base):
+    __tablename__ = "dialogs"
+    __table_args__ = (
+        Index("ix_dialogs_user_updated", "user_id", "updated_at"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+    user: Mapped[User] = relationship()
+    turns: Mapped[list["QaLog"]] = relationship(back_populates="dialog", cascade="all, delete-orphan", passive_deletes=True)
+
+
 class QaLog(Base):
     __tablename__ = "qa_log"
     __table_args__ = (
@@ -51,11 +67,14 @@ class QaLog(Base):
         Index("ix_qa_log_user_created", "user_id", "created_at"),
         Index("ix_qa_log_rating", "rating"),
         Index("ix_qa_log_mode", "mode"),
+        Index("ix_qa_log_dialog_created", "dialog_id", "created_at"),
+        Index("ix_qa_log_cache_hit", "cache_hit"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    dialog_id: Mapped[int | None] = mapped_column(ForeignKey("dialogs.id", ondelete="CASCADE"), nullable=True, index=True)
     question: Mapped[str] = mapped_column(Text)
     answer: Mapped[str] = mapped_column(Text, default="")
     status: Mapped[str] = mapped_column(String(8), default="ok")  # ok | error
@@ -76,8 +95,14 @@ class QaLog(Base):
     mcp_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     t_mcp_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     t_total_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # диалоговая память и семантический кэш (design D4)
+    rewritten_query: Mapped[str | None] = mapped_column(Text, nullable=True)
+    t_rewrite_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    cache_hit: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    cache_score: Mapped[float | None] = mapped_column(Float, nullable=True)
 
     user: Mapped[User] = relationship()
+    dialog: Mapped[Dialog | None] = relationship(back_populates="turns")
 
 
 class AppMeta(Base):

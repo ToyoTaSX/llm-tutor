@@ -12,8 +12,13 @@ router = APIRouter(prefix="/api/history", tags=["history"])
 def qa_full(r: QaLog, login: str | None = None) -> dict:
     out = {
         "id": r.id,
+        "dialog_id": r.dialog_id,
         "created_at": iso(r.created_at),
         "question": r.question,
+        "rewritten_query": r.rewritten_query,
+        "t_rewrite_ms": r.t_rewrite_ms,
+        "cache_hit": bool(r.cache_hit),
+        "cache_score": r.cache_score,
         "answer": r.answer,
         "status": r.status,
         "no_answer": r.no_answer,
@@ -48,8 +53,9 @@ def my_history(
     total = db.scalar(select(func.count()).select_from(base.subquery()))
     rows = db.scalars(base.order_by(QaLog.created_at.desc(), QaLog.id.desc()).offset((page - 1) * limit).limit(limit))
     items = [
-        {"id": r.id, "created_at": iso(r.created_at), "question": r.question, "rating": r.rating,
-         "status": r.status, "no_answer": r.no_answer, "mode": r.mode or "course"}
+        {"id": r.id, "dialog_id": r.dialog_id, "created_at": iso(r.created_at), "question": r.question,
+         "rating": r.rating, "status": r.status, "no_answer": r.no_answer, "mode": r.mode or "course",
+         "cache_hit": bool(r.cache_hit)}
         for r in rows
     ]
     return {"items": items, "total": total, "page": page, "limit": limit}

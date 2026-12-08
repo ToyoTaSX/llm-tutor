@@ -48,3 +48,16 @@ class LlamaClient:
                     }
         finally:
             await stream.close()  # обрыв соединения останавливает генерацию на сервере
+
+    async def complete(self, messages: list[dict], temperature: float = 0.0, max_tokens: int = 100) -> str:
+        """Нестриминговый вызов (используется для контекстуализации уточняющих вопросов)."""
+        resp = await self._client.chat.completions.create(
+            model="local",
+            messages=messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            stream=False,
+        )
+        if not resp.choices or not resp.choices[0].message:
+            return ""
+        return (resp.choices[0].message.content or "").strip()

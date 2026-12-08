@@ -45,6 +45,16 @@ class Settings(BaseSettings):
     temperature: float = 0.2
     max_tokens: int = 1024
 
+    # --- диалоговая память (Вариант Г) ---
+    dialog_history_turns: int = 3
+    dialog_answer_chars: int = 350
+
+    # --- семантический кэш (Вариант В) ---
+    cache_enabled: bool = True
+    cache_threshold: float = 0.93
+    cache_ttl_s: int = 86400
+    cache_collection: str = "semantic_cache"
+
     # --- веб-поиск через MCP ---
     mcp_url: str = "https://mcp.tavily.com/mcp/"
     mcp_timeout_s: float = 10.0

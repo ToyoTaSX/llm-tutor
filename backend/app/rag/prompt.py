@@ -35,6 +35,50 @@ SYSTEM_PROMPT_WEB = (
 CITATION_REMINDER_COURSE = "После каждого утверждения из фрагментов ставь метку фрагмента в квадратных скобках, например [L1]."
 CITATION_REMINDER_WEB = "После каждого утверждения ставь метку источника в квадратных скобках, например [L1] или [W1]."
 
+SYSTEM_PROMPT_REWRITE = (
+    "Ты переписываешь последнюю реплику студента в один короткий, самостоятельный вопрос на русском языке "
+    "для поиска по лекциям, опираясь только на историю диалога.\n"
+    "Правила:\n"
+    "1. НЕ отвечай на вопрос — выведи только один переформулированный вопрос.\n"
+    "2. Используй ТОЛЬКО слова и термины из истории диалога и новой реплики. Ничего не выдумывай.\n"
+    "3. Не добавляй пояснений, кавычек и префиксов.\n\n"
+    "Примеры:\n"
+    "История:\n"
+    "Студент: Что такое фотосинтез?\n"
+    "Тьютор: Это процесс образования органических веществ на свету.\n"
+    "Новая реплика: а осмос?\n"
+    "Вопрос: Что такое осмос?\n\n"
+    "История:\n"
+    "Студент: Что такое протокол HTTP?\n"
+    "Тьютор: Протокол передачи гипертекста в веб.\n"
+    "Новая реплика: зачем он нужен?\n"
+    "Вопрос: Зачем нужен протокол HTTP?"
+)
+
+
+def build_rewrite_messages(
+    question: str,
+    history: list[tuple[str, str]],
+    max_answer_chars: int = 350,
+    max_turns: int | None = None,
+) -> list[dict]:
+    """Формирует промпт для переформулирования уточняющего вопроса по окну истории."""
+    turns = history[-max_turns:] if (max_turns is not None and max_turns > 0) else list(history)
+    lines = ["История диалога:"]
+    for q, a in turns:
+        a_clean = (a or "").strip()
+        if max_answer_chars > 0 and len(a_clean) > max_answer_chars:
+            a_clean = a_clean[:max_answer_chars].rstrip() + "…"
+        lines.append(f"Студент: {q.strip()}")
+        lines.append(f"Тьютор: {a_clean}")
+    lines.append("")
+    lines.append(f"Новый вопрос студента: {question.strip()}")
+    lines.append("Самостоятельный поисковый запрос:")
+    return [
+        {"role": "system", "content": SYSTEM_PROMPT_REWRITE},
+        {"role": "user", "content": "\n".join(lines)},
+    ]
+
 
 def _course_block(chunks: list[dict]) -> str:
     if not chunks:

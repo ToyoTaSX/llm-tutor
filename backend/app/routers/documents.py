@@ -94,6 +94,9 @@ async def delete_document(
     db.delete(doc)
     db.commit()
     await run_in_threadpool(request.app.state.store.delete_by_doc, doc_id)
+    cache = getattr(request.app.state, "cache", None)
+    if cache is not None:
+        await run_in_threadpool(cache.clear)
     path.unlink(missing_ok=True)
     return {"ok": True}
 

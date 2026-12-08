@@ -46,9 +46,9 @@ def test_events_order_and_log(client, fakes):
     _prepare(client)
     events = _ask(client)
     kinds = [e for e, _ in events]
-    assert kinds[0] == "sources" and kinds[-1] == "done"
-    assert set(kinds[1:-1]) == {"token"}
-    sources = events[0][1]
+    assert kinds[:2] == ["meta", "sources"] and kinds[-1] == "done"
+    assert set(kinds[2:-1]) == {"token"}
+    sources = events[1][1]
     assert sources and sources[0]["n"] == 1 and sources[0]["label"] == "L1" and sources[0]["doc_title"] == "Лекция 1"
     assert "токен" in sources[0]["text"].lower()
     answer = "".join(d["t"] for e, d in events if e == "token")

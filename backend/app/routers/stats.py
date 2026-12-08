@@ -62,6 +62,9 @@ def summary(
         daily.append({"date": d.isoformat(), "count": per_day.get(d, 0)})
         d += timedelta(days=1)
 
+    course_ok = [r for r in ok if (r.mode or "course") == "course"]
+    cache_hits = sum(1 for r in course_ok if r.cache_hit)
+
     return {
         "period": period,
         "questions": len(rows),
@@ -70,6 +73,8 @@ def summary(
         "rated_count": len(rated),
         "rated_share": share(len(rated), len(ok)),
         "no_answer_share": share(sum(1 for r in ok if r.no_answer), len(ok)),
+        "cache_hits": cache_hits,
+        "cache_hit_rate": share(cache_hits, len(course_ok)),
         "errors": len(rows) - len(ok),
         "avg_time_ms": round(sum(times) / len(times)) if times else None,
         "histogram": hist,
@@ -77,7 +82,7 @@ def summary(
     }
 
 
-FILTERS = {"", "low", "unrated", "no_answer"}
+FILTERS = {"", "low", "unrated", "no_answer", "cached"}
 MODES = {"", "course", "web"}
 
 
@@ -92,7 +97,7 @@ def log_list(
     _: CurrentUser = Depends(require_lecturer),
 ):
     if filter not in FILTERS:
-        raise HTTPException(status_code=422, detail="filter: low | unrated | no_answer")
+        raise HTTPException(status_code=422, detail="filter: low | unrated | no_answer | cached")
     if mode not in MODES:
         raise HTTPException(status_code=422, detail="mode: course | web")
     base = select(QaLog)
@@ -104,6 +109,8 @@ def log_list(
         base = base.where(QaLog.rating.is_(None), QaLog.status == "ok")
     elif filter == "no_answer":
         base = base.where(QaLog.no_answer.is_(True))
+    elif filter == "cached":
+        base = base.where(QaLog.cache_hit.is_(True))
     if q.strip():
         base = base.where(func.py_lower(QaLog.question).contains(q.strip().lower()))
     total = db.scalar(select(func.count()).select_from(base.subquery()))

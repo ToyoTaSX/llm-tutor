@@ -34,8 +34,13 @@ export interface WebSource {
 
 export interface QaFull {
   id: number;
+  dialog_id: number | null;
   created_at: string;
   question: string;
+  rewritten_query: string | null;
+  t_rewrite_ms: number | null;
+  cache_hit: boolean;
+  cache_score: number | null;
   answer: string;
   status: "ok" | "error";
   no_answer: boolean;
@@ -57,12 +62,41 @@ export interface QaFull {
 
 export interface HistoryItem {
   id: number;
+  dialog_id: number | null;
   created_at: string;
   question: string;
   rating: number | null;
   status: "ok" | "error";
   no_answer: boolean;
   mode: Mode;
+  cache_hit?: boolean;
+}
+
+export interface DialogItem {
+  id: number;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  turns_count: number;
+  last_mode: Mode;
+}
+
+export interface DialogDetail {
+  id: number;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  turns: QaFull[];
+}
+
+export interface CacheStats {
+  enabled: boolean;
+  entries: number;
+  threshold: number;
+  ttl_s: number;
+  hits_total: number;
+  course_total: number;
+  hit_rate: number | null;
 }
 
 export interface Page<T> {
@@ -104,6 +138,8 @@ export interface Summary {
   rated_count: number;
   rated_share: number | null;
   no_answer_share: number | null;
+  cache_hits: number;
+  cache_hit_rate: number | null;
   errors: number;
   avg_time_ms: number | null;
   histogram: Record<string, number>;

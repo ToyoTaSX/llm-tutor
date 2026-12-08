@@ -22,6 +22,7 @@ export default function App() {
     <Routes>
       <Route element={<Layout />}>
         <Route path="/" element={<Chat />} />
+        <Route path="/d/:dialogId" element={<Chat />} />
         <Route path="/qa/:id" element={<Chat />} />
         <Route path="/documents" element={lecturer ? <Documents /> : <Navigate to="/" replace />} />
         <Route path="/stats" element={lecturer ? <Stats /> : <Navigate to="/" replace />} />

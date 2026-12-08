@@ -15,7 +15,7 @@ from .documents_service import seed_demo_corpus
 from .indexing import Indexer
 from .rag.mcp_search import install_secret_mask
 from .rag.engine import RagEngine
-from .routers import ask, documents, health, history, stats
+from .routers import ask, cache, dialogs, documents, health, history, stats
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("app")
@@ -27,6 +27,7 @@ class Components:
     store: object
     llm: object
     web: object | None = None
+    cache: object | None = None
     gpu_name: str | None = None
     load_embedder_in_background: bool = True
 
@@ -48,6 +49,7 @@ def detect_gpu() -> str | None:
 
 
 def real_components(settings: Settings) -> Components:
+    from .rag.cache import QdrantSemanticCache
     from .rag.embedder import BgeM3Embedder
     from .rag.llm import LlamaClient
     from .rag.mcp_search import WebSearcher
@@ -60,6 +62,7 @@ def real_components(settings: Settings) -> Components:
         store=QdrantStore(settings.qdrant_url, settings.collection),
         llm=LlamaClient(settings.llm_url, settings.temperature, settings.max_tokens),
         web=WebSearcher.from_settings(settings),
+        cache=QdrantSemanticCache(settings.qdrant_url, settings.cache_collection),
         gpu_name=gpu,
     )
 
@@ -86,15 +89,18 @@ def create_app(settings: Settings | None = None, components: Components | None =
         app.state.llm = comps.llm
         app.state.gpu_name = comps.gpu_name
         app.state.web = comps.web
-        app.state.engine = RagEngine(s, comps.embedder, comps.store, comps.llm, comps.web)
+        app.state.cache = comps.cache
+        app.state.engine = RagEngine(s, comps.embedder, comps.store, comps.llm, comps.web, comps.cache)
 
         await asyncio.to_thread(_ensure_collection, comps.store)
+        if comps.cache is not None:
+            await asyncio.to_thread(_ensure_collection, comps.cache)
         if comps.load_embedder_in_background:
             threading.Thread(target=comps.embedder.load, name="embedder-load", daemon=True).start()
         else:
             comps.embedder.load()
 
-        indexer = Indexer(s, app.state.sessionmaker, comps.embedder, comps.store)
+        indexer = Indexer(s, app.state.sessionmaker, comps.embedder, comps.store, comps.cache)
         app.state.indexer = indexer
         n = indexer.requeue_interrupted()
         if n:
@@ -112,7 +118,7 @@ def create_app(settings: Settings | None = None, components: Components | None =
     app = FastAPI(title="LLM Tutor", lifespan=lifespan)
     app.state.settings = settings
     app.state.sessionmaker = make_sessionmaker(settings.data_dir / "app.db")
-    for r in (auth_router, ask.router, history.router, documents.router, stats.router, health.router):
+    for r in (auth_router, ask.router, dialogs.router, cache.router, history.router, documents.router, stats.router, health.router):
         app.include_router(r)
     return app
 # запуск: uvicorn app.main:create_app --factory
